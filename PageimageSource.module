@@ -169,10 +169,18 @@ class PageimageSource extends WireData implements Module, ConfigurableModule {
 		// Handle image variations
 		$variation = $image->isVariation($image->basename, ['allowSelf' => true]);
 		if($variation) {
-			// Image is a variation, get original and variant dimensions
-			$image = $image->getOriginal();
-			$imageWidth = $variation['width'];
-			$imageHeight = $variation['height'];
+			$original = $image->getOriginal();
+			if($original instanceof Pageimage) {
+				// Image is a variation, get original and variant dimensions
+				$image = $original;
+				$imageWidth = $variation['width'];
+				$imageHeight = $variation['height'];
+			} else {
+				// The basename only looks like a variation: an original file with a dot
+				// in its name (e.g. "a-vs.-b.jpg") is reported as a variation of "a-vs.jpg",
+				// which does not exist. Treat the image as the original it is.
+				$variation = false;
+			}
 		}
 
 		$sets = [];
