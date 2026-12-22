@@ -29,7 +29,7 @@ class PageimageSource extends WireData implements Module, ConfigurableModule {
 	public static function getModuleInfo() {
 		return [
 			'title' => 'Pageimage Source',
-			'version' => 120,
+			'version' => 121,
 			'summary' => 'Extends Pageimage with a srcset property/method and additional rendering options.',
 			'author' => 'nbcommunication',
 			'href' => 'https://github.com/nbcommunication/PageimageSource',
@@ -167,20 +167,23 @@ class PageimageSource extends WireData implements Module, ConfigurableModule {
 		$ratio = $imageWidth && $imageHeight ? $imageWidth / $imageHeight : 1;
 
 		// Handle image variations
-		$variation = $image->isVariation($image->basename, ['allowSelf' => true]);
-		if($variation) {
-			$original = $image->getOriginal();
-			if($original instanceof Pageimage) {
-				// Image is a variation, get original and variant dimensions
-				$image = $original;
-				$imageWidth = $variation['width'];
-				$imageHeight = $variation['height'];
-			} else {
-				// The basename only looks like a variation: an original file with a dot
-				// in its name (e.g. "a-vs.-b.jpg") is reported as a variation of "a-vs.jpg",
-				// which does not exist. Treat the image as the original it is.
-				$variation = false;
-			}
+		// An image stored in the field is always an original, even if its basename looks like
+		// a variation: isVariation() reports "a-vs.-b.jpg" as a variation of "a-vs.jpg",
+		// whether or not that file exists. For a generated variation, getFile() returns the
+		// image it was generated from, so the basename has to be compared.
+		$file = $image->pagefiles->getFile($image->basename);
+		$variation = $file && $file->basename === $image->basename ?
+			false :
+			$image->isVariation($image->basename, ['allowSelf' => true]);
+		$original = $variation ? $image->getOriginal() : null;
+		if($original instanceof Pageimage) {
+			// Image is a variation, get original and variant dimensions
+			$image = $original;
+			$imageWidth = $variation['width'];
+			$imageHeight = $variation['height'];
+		} else {
+			// Image is an original, or a variation whose original no longer exists
+			$variation = false;
 		}
 
 		$sets = [];

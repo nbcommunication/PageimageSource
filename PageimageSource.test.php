@@ -29,6 +29,13 @@ class WireTest_PageimageSource extends WireTest {
 	protected $originalPostDefaultSets = null;
 
 	/**
+	 * Basenames of images added by execute(), removed in finish()
+	 *
+	 * @var string[]
+	 */
+	protected $addedImages = [];
+
+	/**
 	 * Only run if the sample fixture image (bundled with core FieldtypeImage tests) is available
 	 *
 	 * @return bool
@@ -91,6 +98,39 @@ class WireTest_PageimageSource extends WireTest {
 		}
 	}
 
+	/**
+	 * Add a copy of the sample image to the test page, stored under the given basename
+	 *
+	 * Uploading replaces additional dots in a filename, but renaming allows them.
+	 *
+	 * @param string $basename
+	 *
+	 */
+	protected function addImageNamed($basename) {
+		$page = $this->getFreshTestPage();
+		$images = $page->get($this->fieldName);
+		$images->add($this->getSampleImagePath());
+		$image = $images->last();
+		$image->rename($basename);
+		$this->addedImages[] = $image->basename;
+		$page->save($this->fieldName);
+		$this->check("Added image named \"$basename\"", $basename, $image->basename);
+	}
+
+	/**
+	 * Get the test page, freshly loaded from the database
+	 *
+	 * A renamed image is still indexed by its previous name until the page is reloaded.
+	 *
+	 * @return Page
+	 *
+	 */
+	protected function getFreshTestPage() {
+		$page = $this->wire()->pages->getFresh($this->getTestPage()->id);
+		$page->of(false);
+		return $page;
+	}
+
 	public function execute() {
 
 		$modules = $this->wire()->modules;
@@ -130,6 +170,29 @@ class WireTest_PageimageSource extends WireTest {
 
 		$multi = $image->srcset('100,200,500', [ 'allSets' => true ]);
 		$this->check('srcset() with allSets:true produces multiple entries', 3, count(explode(',', $multi)));
+
+		// --- srcset() on a real variation is generated from its original ---
+
+		$name = basename($image->basename, ".$image->ext");
+		$srcset = $image->width(200)->srcset('100');
+		$this->check('srcset() on a variation is generated from the original', true, strpos($srcset, "/$name.100x") !== false);
+
+		// --- Regression: an original whose basename looks like a variation (issue #9) ---
+		// ProcessWire parses "pis-dot.-retreat.jpg" as a variation of "pis-dot.jpg".
+
+		$this->addImageNamed('pis-dot.-retreat.jpg');
+		$dotted = $this->getFreshTestPage()->get($this->fieldName)->get('pis-dot.-retreat.jpg');
+		$srcset = $dotted->srcset('100,200');
+		$this->check('srcset() on a dotted original uses all rules', 2, substr_count($srcset, '/pis-dot.-retreat.'));
+		$this->check('render() on a dotted original includes its srcset', true, strpos($dotted->render(), '/pis-dot.-retreat.100x') !== false);
+
+		// The same, when the image it appears to be a variation of does exist
+		$this->addImageNamed('pis-dot.jpg');
+		$dotted = $this->getFreshTestPage()->get($this->fieldName)->get('pis-dot.-retreat.jpg');
+		$srcset = $dotted->srcset('100,200');
+		$this->check('srcset() on a dotted original uses all rules when "pis-dot.jpg" exists', 2, substr_count($srcset, '/pis-dot.-retreat.'));
+		$srcset = $dotted->srcset('100x100,200x200', [ 'allSets' => true ]);
+		$this->check('srcset() on a dotted original is not generated from "pis-dot.jpg"', 2, substr_count($srcset, '/pis-dot.-retreat.'));
 
 		// --- render() ---
 
@@ -184,6 +247,16 @@ class WireTest_PageimageSource extends WireTest {
 	}
 
 	public function finish() {
+		if(count($this->addedImages)) {
+			$page = $this->getFreshTestPage();
+			$images = $page->get($this->fieldName);
+			foreach($this->addedImages as $basename) {
+				$image = $images->get($basename);
+				if($image) $images->delete($image);
+			}
+			$page->save($this->fieldName);
+			$this->addedImages = [];
+		}
 		$input = $this->wire()->input;
 		if($this->postDefaultSetsWasSet) {
 			$input->post['defaultSets'] = $this->originalPostDefaultSets;
